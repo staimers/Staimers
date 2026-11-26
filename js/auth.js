@@ -2,6 +2,7 @@ import { auth } from './firebase-config.js';
 import { 
     createUserWithEmailAndPassword, 
     signInWithEmailAndPassword, 
+    sendEmailVerification,
     sendPasswordResetEmail,
     signOut,
     onAuthStateChanged
@@ -24,7 +25,7 @@ function hideAllMessages() {
     });
 }
 
-// --- New Student Registration ---
+// --- 1. New Student Registration (With Gmail Verification) ---
 const registerForm = document.getElementById('registerForm');
 if (registerForm) {
     registerForm.addEventListener('submit', async (e) => {
@@ -36,17 +37,23 @@ if (registerForm) {
         const submitBtn = document.getElementById('registerSubmitBtn');
 
         submitBtn.disabled = true;
-        submitBtn.textContent = 'Creating account...';
+        submitBtn.textContent = 'Sending verification...';
 
         try {
-            await createUserWithEmailAndPassword(auth, email, password);
-            showMessage('registerAlert', 'Account created! Logging you in...', true);
+            const userCredential = await createUserWithEmailAndPassword(auth, email, password);
             
-            setTimeout(() => {
-                document.getElementById('registerModal').style.display = 'none';
-                registerForm.reset();
-                hideAllMessages();
-            }, 1400);
+            // Gmail par verification link bhejein
+            await sendEmailVerification(userCredential.user);
+            
+            // User ko tab tak logged-out rakhein jab tak verify na ho
+            await signOut(auth);
+
+            showMessage(
+                'registerAlert', 
+                'Verification link aapke Gmail par bhej diya gaya hai! Pehle Inbox/Spam check karke email verify karein, phir Login karein.', 
+                true
+            );
+            registerForm.reset();
         } catch (err) {
             let msg = 'Something went wrong. Please try again.';
             if (err.code === 'auth/email-already-in-use') {
@@ -64,7 +71,7 @@ if (registerForm) {
     });
 }
 
-// --- Student Login ---
+// --- 2. Student Login (Blocks Unverified Gmail) ---
 const loginForm = document.getElementById('loginForm');
 if (loginForm) {
     loginForm.addEventListener('submit', async (e) => {
@@ -79,7 +86,21 @@ if (loginForm) {
         submitBtn.textContent = 'Checking...';
 
         try {
-            await signInWithEmailAndPassword(auth, email, password);
+            const userCredential = await signInWithEmailAndPassword(auth, email, password);
+            const user = userCredential.user;
+
+            // Check karein ki email verified hai ya nahi
+            if (!user.emailVerified) {
+                // Dubara verification link bhejne ka option dein
+                await sendEmailVerification(user);
+                await signOut(auth);
+                showMessage(
+                    'loginAlert', 
+                    'Aapka Gmail abhi verify nahi hua hai! Humne ek naya verification link aapke Gmail (Inbox/Spam) par bhej diya hai. Pehle use verify karein.'
+                );
+                return;
+            }
+
             showMessage('loginAlert', 'Login successful! Welcome back.', true);
             
             setTimeout(() => {
@@ -100,7 +121,7 @@ if (loginForm) {
     });
 }
 
-// --- Forgot Password (Reset Link / OTP Verification) ---
+// --- 3. Forgot Password ---
 const forgotForm = document.getElementById('forgotForm');
 if (forgotForm) {
     forgotForm.addEventListener('submit', async (e) => {
@@ -132,12 +153,13 @@ if (forgotForm) {
     });
 }
 
-// --- Track Login State Across All Pages ---
+// --- 4. Track Login State Across All Pages ---
 onAuthStateChanged(auth, (user) => {
     const navContainer = document.getElementById('navAuthContainer');
     if (!navContainer) return;
 
-    if (user) {
+    // Sirf verified users ko hi logged-in dikhayein
+    if (user && user.emailVerified) {
         navContainer.innerHTML = `
             <span class="user-email-tag"><i class="fa-solid fa-circle-user"></i> ${user.email}</span>
             <button class="btn btn-outline" id="logoutBtn">Logout</button>
